@@ -1,6 +1,9 @@
 use clap::{Args, Parser, Subcommand};
 use eyre::WrapErr;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    path::PathBuf,
+};
 use tokio::{
     net::TcpListener,
     signal::unix::{SignalKind, signal},
@@ -57,6 +60,10 @@ pub struct TransmissionArgs {
     /// Transmission RPC password
     #[arg(long)]
     pub rpc_pass: Option<String>,
+
+    /// File that contains the Transmission RPC password
+    #[arg(long, conflicts_with = "rpc_pass")]
+    pub rpc_pass_file: Option<PathBuf>,
 
     /// Transmission address
     #[arg(long)]
