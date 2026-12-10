@@ -1,12 +1,17 @@
-use std::{fmt::Display, path::PathBuf, str::FromStr, time::Duration};
+use std::{fmt::Display, net::Ipv4Addr, time::Duration};
 
-use tokio::{fs, process::Command, sync::broadcast};
+use tokio::{
+    fs,
+    process::Command,
+    sync::{broadcast, watch},
+};
 use tracing::{debug, error, info};
 
 use crate::{
     GlobalArgs,
     firewall::manage_firewall,
-    port_manager::{Ports, map_ports},
+    gluetun::Status,
+    port_manager::{Ports, map_ports, public_address},
 };
 
 pub(crate) trait Service {
@@ -160,6 +165,8 @@ impl Service for ServiceData {
 }
 
 pub struct Slskd {
+    pub gateway: Ipv4Addr,
+    pub status: watch::Sender<Option<Status>>,
     pub current_ports: Ports,
 }
 
@@ -171,37 +178,19 @@ impl Service for Slskd {
     }
 
     async fn update(&self, ports: &Ports) -> eyre::Result<()> {
-        info!("Stopping slskd service...");
-        Command::new("systemctl")
-            .args(["stop", "slskd.service"])
-            .status()
-            .await?;
+        let public_address = public_address(self.gateway).await?;
 
-        let override_dir = PathBuf::from_str("/run/systemd/system/slskd.service.d")?;
-        fs::create_dir_all(&override_dir).await?;
+        info!("Reporting {}:{} to slskd", public_address, ports.tcp);
+        self.status.send_replace(Some(Status {
+            public_address,
+            port: ports.tcp,
+        }));
 
-        fs::write(
-            override_dir.join("override.conf"),
-            format!(
-                r#"
-                    [Service]
-                    Environment=SLSKD_SLSK_LISTEN_PORT={}
-                "#,
-                ports.tcp
-            ),
-        )
-        .await?;
+        Ok(())
+    }
 
-        Command::new("systemctl")
-            .args(["daemon-reload"])
-            .status()
-            .await?;
-
-        info!("Starting slskd with new configuration...");
-        Command::new("systemctl")
-            .args(["start", "slskd.service"])
-            .status()
-            .await?;
+    async fn cleanup(&self) -> eyre::Result<()> {
+        self.status.send_replace(None);
 
         Ok(())
     }

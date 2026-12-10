@@ -101,7 +101,19 @@
             # TODO(reo101): assert that only one of `slskd` and `transmission` are enabled
             # slskd.enable -> !transmission.enable
             # transmission.enable -> !slskd.enable
-            config = {
+            config = let
+              slskdApiAddress = "127.0.0.1:8000";
+            in {
+              services.slskd.settings = lib.mkIf (lib.any (vpnNamespaceConfig:
+                vpnNamespaceConfig.ouro.enable && vpnNamespaceConfig.ouro.slskd.enable)
+              (lib.attrValues config.vpnNamespaces)) {
+                integrations.vpn = {
+                  enabled = true;
+                  port_forwarding = true;
+                  gluetun.url = "http://${slskdApiAddress}";
+                };
+              };
+
               systemd.services = lib.pipe config.vpnNamespaces [
                 # name = { ..., ouro = { STUFF }, ... }
                 (lib.mapAttrs (vpnNamespace: vpnNamespaceConfig: vpnNamespaceConfig.ouro))
@@ -114,7 +126,7 @@
                       Ouro stuff for ${vpnNamespace}
                     '';
                     wantedBy = ["multi-user.target"];
-                    after = [ "slskd.service" "${vpnNamespace}.service" ];
+                    after = [ "${vpnNamespace}.service" ];
                     environment = {
                       # TODO(reo101): toggle with a module option
                       "RUST_LOG" = "debug";
@@ -136,7 +148,7 @@
                         interface
                         ;
                       ouroArgs = if ouroConfig.slskd.enable then
-                        "slskd"
+                        "slskd --listen ${slskdApiAddress}"
                       else if ouroConfig.transmission.enable then
                         "transmission --rpc-user ${ouroConfig.transmission.RPC_USER} --rpc-pass ${ouroConfig.transmission.RPC_PASS} --address ${ouroConfig.transmission.ADDRESS}"
                       else

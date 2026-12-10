@@ -18,7 +18,7 @@ Ouro currently supports automatic port configuration for:
 | Service | Implementation |
 |---------|----------------|
 | [Transmission](https://search.nixos.org/options?channel=unstable&from=0&size=50&sort=relevance&type=packages&query=services.transmission.) | Updates the public port using `transmission-remote` |
-| [Slskd](https://search.nixos.org/options?channel=unstable&from=0&size=50&sort=relevance&type=packages&query=services.slskd.) | Modifies systemd configuration with new port and restarts the service |
+| [Slskd](https://search.nixos.org/options?channel=unstable&from=0&size=50&sort=relevance&type=packages&query=services.slskd.) | Serves the port on a [gluetun](https://github.com/qdm12/gluetun)-compatible API, which slskd polls |
 
 
 ## Installation / Usage
@@ -101,7 +101,9 @@ vpnNamespaces = {
 When ouro receives a new port from the NAT-PMP request:
 
 - For Transmission: Uses `transmission-remote` to update the public-facing port
-- For Slskd: Stops the service, adds `SLSKD_SLSK_LISTEN_PORT` environment variable with the new port, then restarts the service
+- For Slskd: Reports the public address and the new port on `GET /v1/publicip/ip` and `GET /v1/portforward`, the two [gluetun control server](https://github.com/qdm12/gluetun-wiki/blob/main/setup/advanced/control-server.md) endpoints that the [slskd VPN integration](https://github.com/slskd/slskd/blob/master/docs/vpn.md) polls. Slskd changes its listen port without a restart. This needs slskd 0.25.0 or later.
+
+The NixOS module sets `services.slskd.settings.integrations.vpn` to point slskd at this API on `127.0.0.1:8000` in the VPN namespace.
 
 ## TODOs
 

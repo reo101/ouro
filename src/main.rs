@@ -1,11 +1,15 @@
 use clap::{Args, Parser, Subcommand};
 use port_manager::Ports;
 use service::{Credentials, Service, ServiceData, Slskd, Transmission};
-use std::net::Ipv4Addr;
-use tokio::sync::broadcast;
+use std::net::{Ipv4Addr, SocketAddr};
+use tokio::{
+    net::TcpListener,
+    sync::{broadcast, watch},
+};
 use tracing::info;
 
 pub mod firewall;
+pub mod gluetun;
 pub mod port_manager;
 pub mod service;
 
@@ -33,8 +37,15 @@ pub struct GlobalArgs {
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum ServiceType {
-    Slskd,
+    Slskd(SlskdArgs),
     Transmission(TransmissionArgs),
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct SlskdArgs {
+    /// Address of the gluetun control server API that slskd polls
+    #[arg(long, default_value = "127.0.0.1:8000")]
+    pub listen: SocketAddr,
 }
 
 #[derive(Debug, Clone, Args)]
@@ -58,9 +69,17 @@ async fn main() -> eyre::Result<()> {
     let args = Cli::parse();
 
     let mut service: ServiceData = match args.service {
-        ServiceType::Slskd => ServiceData::Slskd(Slskd {
-            current_ports: Ports { udp: 0, tcp: 0 },
-        }),
+        ServiceType::Slskd(SlskdArgs { listen }) => {
+            let (status, status_receiver) = watch::channel(None);
+            let listener = TcpListener::bind(listen).await?;
+            tokio::spawn(gluetun::serve(listener, status_receiver));
+
+            ServiceData::Slskd(Slskd {
+                gateway: args.global_args.gateway,
+                status,
+                current_ports: Ports { udp: 0, tcp: 0 },
+            })
+        }
         ServiceType::Transmission(TransmissionArgs {
             rpc_user,
             rpc_pass,

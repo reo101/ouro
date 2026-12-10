@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{net::Ipv4Addr, time::Duration};
 
 use eyre::{Context, bail};
 use natpmp::{AsyncUdpSocket, NatpmpAsync, Protocol, Response};
@@ -41,6 +41,26 @@ where
     }
 
     bail!("Failed to map ports after {} attempts", MAX_RETRIES)
+}
+
+pub async fn public_address(gateway: Ipv4Addr) -> eyre::Result<Ipv4Addr> {
+    let mut client = natpmp::new_tokio_natpmp_with(gateway).await?;
+
+    debug!("Requesting public address...");
+    client
+        .send_public_address_request()
+        .await
+        .wrap_err("Failed to send public address request")?;
+
+    let response = timeout(TIMEOUT, client.read_response_or_retry())
+        .await
+        .wrap_err("Public address response timeout")?
+        .wrap_err("Failed to receive public address response")?;
+
+    match response {
+        Response::Gateway(gateway) => Ok(*gateway.public_address()),
+        _ => bail!("Unexpected public address response type"),
+    }
 }
 
 pub async fn try_map_ports<S>(client: &NatpmpAsync<S>) -> eyre::Result<Ports>
