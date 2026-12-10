@@ -71,14 +71,23 @@
                             type = types.submodule {
                               options = {
                                 enable = lib.mkEnableOption "Soulseek support";
-                                # TODO: needs modificaitons in `ouro` itself
-                                #       to allow loading from files
-                                # rpc_file = ...
                                 RPC_USER = lib.mkOption {
                                   type = types.str;
                                 };
                                 RPC_PASS = lib.mkOption {
                                   type = types.str;
+                                  description = ''
+                                    The RPC password. The Nix store is world-readable,
+                                    use `RPC_PASS_FILE` to keep the password out of it.
+                                  '';
+                                };
+                                RPC_PASS_FILE = lib.mkOption {
+                                  type = types.nullOr types.path;
+                                  default = null;
+                                  description = ''
+                                    File that contains the RPC password.
+                                    If set, `RPC_PASS` is not used.
+                                  '';
                                 };
                                 ADDRESS = lib.mkOption {
                                   type = types.str;
@@ -149,7 +158,11 @@
                       ouroArgs = if ouroConfig.slskd.enable then
                         "slskd --listen ${slskdApiAddress}"
                       else if ouroConfig.transmission.enable then
-                        "transmission --rpc-user ${ouroConfig.transmission.RPC_USER} --rpc-pass ${ouroConfig.transmission.RPC_PASS} --address ${ouroConfig.transmission.ADDRESS}"
+                        "transmission --rpc-user ${ouroConfig.transmission.RPC_USER} ${
+                          if ouroConfig.transmission.RPC_PASS_FILE != null
+                          then "--rpc-pass-file ${ouroConfig.transmission.RPC_PASS_FILE}"
+                          else "--rpc-pass ${ouroConfig.transmission.RPC_PASS}"
+                        } --address ${ouroConfig.transmission.ADDRESS}"
                       else
                         throw "Either `slskd` or `transmission` need to be enabled!";
                     in {
