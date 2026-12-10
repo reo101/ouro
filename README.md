@@ -18,7 +18,7 @@ Ouro currently supports automatic port configuration for:
 | Service | Implementation |
 |---------|----------------|
 | [Transmission](https://search.nixos.org/options?channel=unstable&from=0&size=50&sort=relevance&type=packages&query=services.transmission.) | Updates the public port using `transmission-remote` |
-| [Slskd](https://search.nixos.org/options?channel=unstable&from=0&size=50&sort=relevance&type=packages&query=services.slskd.) | Modifies systemd configuration with new port and restarts the service |
+| [Slskd](https://search.nixos.org/options?channel=unstable&from=0&size=50&sort=relevance&type=packages&query=services.slskd.) | Serves the port on a [gluetun](https://github.com/qdm12/gluetun)-compatible API, which slskd polls |
 
 
 ## Installation / Usage
@@ -61,11 +61,12 @@ vpnNamespaces = {
       transmission = {
         enable = true;          # default = false
 
-        # TODO
-        # rpc_file = config.age.secrets."ouro_transmission_creds";
-
         RPC_USER="USER";        # required
-        RPC_PASS="PASS";        # required
+
+        # One of the two is required. `RPC_PASS` is stored in the Nix store,
+        # which is world-readable.
+        RPC_PASS_FILE = config.age.secrets."ouro_transmission_pass".path;
+        # RPC_PASS="PASS";
       };
     };
   };
@@ -101,11 +102,12 @@ vpnNamespaces = {
 When ouro receives a new port from the NAT-PMP request:
 
 - For Transmission: Uses `transmission-remote` to update the public-facing port
-- For Slskd: Stops the service, adds `SLSKD_SLSK_LISTEN_PORT` environment variable with the new port, then restarts the service
+- For Slskd: Reports the public address and the new port on `GET /v1/publicip/ip` and `GET /v1/portforward`, the two [gluetun control server](https://github.com/qdm12/gluetun-wiki/blob/main/setup/advanced/control-server.md) endpoints that the [slskd VPN integration](https://github.com/slskd/slskd/blob/master/docs/vpn.md) polls. Slskd changes its listen port without a restart. This needs slskd 0.25.0 or later.
+
+The NixOS module sets `services.slskd.settings.integrations.vpn` to point slskd at this API on `127.0.0.1:8000` in the VPN namespace.
 
 ## TODOs
 
-- [ ] add option to allow loading Transmission RPC credentials from a file
 - [ ] add assertion that only one of `slskd` and `transmission` are enabled
 - [ ] add toggle for `RUST_LOG = debug`
 

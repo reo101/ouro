@@ -1,6 +1,6 @@
 [package]
 name = "ouro"
-version = "0.1.5"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
@@ -10,3 +10,5 @@ natpmp = "0.5.0"
 eyre = { version = "0.6", features = ["auto-install"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+serde_json = "1"
