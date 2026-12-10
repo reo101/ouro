@@ -1,124 +1,102 @@
-use std::{net::Ipv4Addr, time::Duration};
+use std::{convert::Infallible, net::Ipv4Addr, time::Duration};
 
 use eyre::{Context, bail};
-use natpmp::{AsyncUdpSocket, NatpmpAsync, Protocol, Response};
-use tokio::time::timeout;
-use tracing::{debug, error, info};
+use natpmp::{NatpmpAsync, Protocol, Response};
+use tokio::{
+    net::UdpSocket,
+    sync::watch,
+    time::{Instant, interval, timeout},
+};
+use tracing::{error, info, warn};
 
-#[derive(Debug, Clone, Eq, PartialEq)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct Ports {
     pub udp: u16,
     pub tcp: u16,
 }
 
-pub const MAX_RETRIES: u32 = 3;
-pub const RETRY_DELAY: Duration = Duration::from_secs(60);
-pub const TIMEOUT: Duration = Duration::from_secs(45);
-pub const LOCAL_PORT: u16 = 0; // Use port 0 to bind to any available local port
-pub const REQUESTED_PORT: u16 = 1; // Request port 1, NAT-PMP will assign a port
-pub const PORT_MAPPING_LIFETIME: u32 = 60; // 60 second lifetime
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct Mapping {
+    pub public_address: Ipv4Addr,
+    pub ports: Ports,
+}
 
-pub async fn map_ports<S>(client: &NatpmpAsync<S>) -> eyre::Result<Ports>
-where
-    S: AsyncUdpSocket,
-{
-    let mut retry_count = 0;
+const RENEWAL_INTERVAL: Duration = Duration::from_secs(45);
+const RETRY_DELAY: Duration = Duration::from_secs(5);
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCAL_PORT: u16 = 0; // Use port 0 to bind to any available local port
+const REQUESTED_PORT: u16 = 1; // Request port 1, NAT-PMP will assign a port
+const PORT_MAPPING_LIFETIME: u32 = 60; // 60 second lifetime
 
-    while retry_count < MAX_RETRIES {
-        let result = try_map_ports(client).await;
+/// Requests the port mapping and renews it before it expires.
+/// Publishes `None` while there is no valid mapping.
+pub async fn maintain(gateway: Ipv4Addr, mappings: &watch::Sender<Option<Mapping>>) -> Infallible {
+    let mut renewal = interval(RENEWAL_INTERVAL);
+    let mut expiry = Instant::now();
 
-        match result {
-            Ok(ports) => return Ok(ports),
-            Err(e) => {
-                error!("Port mapping attempt {} failed: {}", retry_count + 1, e);
-                if retry_count < MAX_RETRIES - 1 {
-                    info!("Retrying in {} seconds...", RETRY_DELAY.as_secs());
-                    tokio::time::sleep(RETRY_DELAY).await;
+    loop {
+        renewal.tick().await;
+
+        match request_mapping(gateway).await {
+            Ok(mapping) => {
+                expiry = Instant::now() + Duration::from_secs(PORT_MAPPING_LIFETIME.into());
+
+                if mappings.send_if_modified(|current| current.replace(mapping) != Some(mapping)) {
+                    info!(
+                        public_address = %mapping.public_address,
+                        tcp = mapping.ports.tcp,
+                        udp = mapping.ports.udp,
+                        "Port mapping changed"
+                    );
                 }
-                retry_count += 1;
+            }
+            Err(error) => {
+                error!("Port mapping request failed: {error:#}");
+
+                if Instant::now() >= expiry
+                    && mappings.send_if_modified(|current| current.take().is_some())
+                {
+                    warn!("Port mapping expired");
+                }
+
+                renewal.reset_after(RETRY_DELAY);
             }
         }
     }
-
-    bail!("Failed to map ports after {} attempts", MAX_RETRIES)
 }
 
-pub async fn public_address(gateway: Ipv4Addr) -> eyre::Result<Ipv4Addr> {
-    let mut client = natpmp::new_tokio_natpmp_with(gateway).await?;
+async fn request_mapping(gateway: Ipv4Addr) -> eyre::Result<Mapping> {
+    timeout(RESPONSE_TIMEOUT, async {
+        // A new socket for each attempt, so that a late response to an
+        // earlier request cannot be read as the response to this one.
+        let mut client = natpmp::new_tokio_natpmp_with(gateway).await?;
 
-    debug!("Requesting public address...");
-    client
-        .send_public_address_request()
-        .await
-        .wrap_err("Failed to send public address request")?;
+        client.send_public_address_request().await?;
+        let Response::Gateway(response) = client.read_response_or_retry().await? else {
+            bail!("Unexpected response to the public address request");
+        };
 
-    let response = timeout(TIMEOUT, client.read_response_or_retry())
-        .await
-        .wrap_err("Public address response timeout")?
-        .wrap_err("Failed to receive public address response")?;
-
-    match response {
-        Response::Gateway(gateway) => Ok(*gateway.public_address()),
-        _ => bail!("Unexpected public address response type"),
-    }
-}
-
-pub async fn try_map_ports<S>(client: &NatpmpAsync<S>) -> eyre::Result<Ports>
-where
-    S: AsyncUdpSocket,
-{
-    debug!("Requesting UDP port mapping...");
-    timeout(
-        TIMEOUT,
-        client.send_port_mapping_request(
-            Protocol::UDP,
-            LOCAL_PORT,
-            REQUESTED_PORT,
-            PORT_MAPPING_LIFETIME,
-        ),
-    )
-    .await
-    .wrap_err("UDP mapping request timeout")?
-    .wrap_err("Failed to send UDP mapping request")?;
-
-    let udp_response = timeout(TIMEOUT, client.read_response_or_retry())
-        .await
-        .wrap_err("UDP mapping response timeout")?
-        .wrap_err("Failed to receive UDP mapping response")?;
-
-    let udp_mapped_port = match udp_response {
-        Response::UDP(mapping) => mapping.public_port(),
-        _ => bail!("Unexpected UDP response type"),
-    };
-    debug!("Got UDP port: {}", udp_mapped_port);
-
-    debug!("Requesting TCP port mapping...");
-    timeout(
-        TIMEOUT,
-        client.send_port_mapping_request(
-            Protocol::TCP,
-            LOCAL_PORT,
-            REQUESTED_PORT,
-            PORT_MAPPING_LIFETIME,
-        ),
-    )
-    .await
-    .wrap_err("TCP mapping request timeout")?
-    .wrap_err("Failed to send TCP mapping request")?;
-
-    let tcp_response = timeout(TIMEOUT, client.read_response_or_retry())
-        .await
-        .wrap_err("TCP mapping response timeout")?
-        .wrap_err("Failed to receive TCP mapping response")?;
-
-    let tcp_mapped_port = match tcp_response {
-        Response::TCP(mapping) => mapping.public_port(),
-        _ => bail!("Unexpected TCP response type"),
-    };
-    debug!("Got TCP port: {}", tcp_mapped_port);
-
-    Ok(Ports {
-        udp: udp_mapped_port,
-        tcp: tcp_mapped_port,
+        Ok(Mapping {
+            public_address: *response.public_address(),
+            ports: Ports {
+                udp: request_port(&client, Protocol::UDP).await?,
+                tcp: request_port(&client, Protocol::TCP).await?,
+            },
+        })
     })
+    .await
+    .wrap_err("No response from the gateway")?
+}
+
+async fn request_port(client: &NatpmpAsync<UdpSocket>, protocol: Protocol) -> eyre::Result<u16> {
+    client
+        .send_port_mapping_request(protocol, LOCAL_PORT, REQUESTED_PORT, PORT_MAPPING_LIFETIME)
+        .await?;
+
+    match (protocol, client.read_response_or_retry().await?) {
+        (Protocol::UDP, Response::UDP(mapping)) | (Protocol::TCP, Response::TCP(mapping)) => {
+            Ok(mapping.public_port())
+        }
+        _ => bail!("Unexpected response to the {protocol:?} mapping request"),
+    }
 }

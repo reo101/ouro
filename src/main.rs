@@ -1,17 +1,17 @@
 use clap::{Args, Parser, Subcommand};
-use port_manager::Ports;
-use service::{Credentials, Service, ServiceData, Slskd, Transmission};
+use eyre::WrapErr;
 use std::net::{Ipv4Addr, SocketAddr};
 use tokio::{
     net::TcpListener,
-    sync::{broadcast, watch},
+    signal::unix::{SignalKind, signal},
+    sync::watch,
 };
 use tracing::info;
 
 pub mod firewall;
 pub mod gluetun;
 pub mod port_manager;
-pub mod service;
+pub mod transmission;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -67,52 +67,46 @@ pub struct TransmissionArgs {
 async fn main() -> eyre::Result<()> {
     tracing_subscriber::fmt::init();
     let args = Cli::parse();
+    let GlobalArgs {
+        gateway,
+        vpn_interface,
+    } = args.global_args;
 
-    let mut service: ServiceData = match args.service {
-        ServiceType::Slskd(SlskdArgs { listen }) => {
-            let (status, status_receiver) = watch::channel(None);
-            let listener = TcpListener::bind(listen).await?;
-            tokio::spawn(gluetun::serve(listener, status_receiver));
+    let (mappings, receiver) = watch::channel(None);
 
-            ServiceData::Slskd(Slskd {
-                gateway: args.global_args.gateway,
-                status,
-                current_ports: Ports { udp: 0, tcp: 0 },
-            })
-        }
-        ServiceType::Transmission(TransmissionArgs {
-            rpc_user,
-            rpc_pass,
-            address,
-        }) => {
-            let rpc_credentials = match (rpc_user, rpc_pass) {
-                (Some(username), Some(password)) => Some(Credentials { username, password }),
-                _ => None,
-            };
-
-            if let Some(addr) = &address {
-                info!("Using {} for transmission", addr);
+    let mut firewall = tokio::spawn(firewall::maintain(vpn_interface, receiver.clone()));
+    let service = async move {
+        match args.service {
+            ServiceType::Slskd(SlskdArgs { listen }) => {
+                gluetun::serve(TcpListener::bind(listen).await?, receiver).await
             }
-
-            ServiceData::Transmission(Transmission {
-                rpc_credentials,
-                address,
-                current_ports: Ports { udp: 0, tcp: 0 },
-            })
+            ServiceType::Transmission(args) => transmission::maintain(args, receiver).await,
         }
     };
 
-    // TODO: `oneshot`?
-    let (shutdown_tx, shutdown_rx) = broadcast::channel(1);
-
-    tokio::spawn(async move {
-        if let Ok(()) = tokio::signal::ctrl_c().await {
+    let result = tokio::select! {
+        never = port_manager::maintain(gateway, &mappings) => match never {},
+        result = service => result,
+        result = &mut firewall => return result?,
+        result = terminated() => {
             info!("Received shutdown signal");
-            shutdown_tx.send(()).ok();
+            result.wrap_err("Failed to listen for shutdown signals")
         }
-    });
+    };
 
-    service.run(&args.global_args, shutdown_rx).await?;
+    // The firewall task removes its rules when the channel closes.
+    drop(mappings);
+    firewall.await??;
 
-    Ok(())
+    result
+}
+
+/// Completes on SIGINT or SIGTERM. systemd stops a service with SIGTERM.
+async fn terminated() -> std::io::Result<()> {
+    let mut terminate = signal(SignalKind::terminate())?;
+
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => result,
+        _ = terminate.recv() => Ok(()),
+    }
 }

@@ -1,11 +1,28 @@
 use std::process::Stdio;
 
-use tokio::process::Command;
+use tokio::{process::Command, sync::watch};
 use tracing::{debug, info};
 
-use crate::port_manager::Ports;
+use crate::port_manager::{Mapping, Ports};
 
-pub async fn manage_firewall(
+/// Accepts incoming connections on the mapped ports.
+/// Removes the rules when the channel closes.
+pub async fn maintain(
+    interface: String,
+    mut mappings: watch::Receiver<Option<Mapping>>,
+) -> eyre::Result<()> {
+    let mut current = None;
+
+    while mappings.changed().await.is_ok() {
+        let new = mappings.borrow_and_update().map(|mapping| mapping.ports);
+        manage_firewall(&interface, new.as_ref(), current.as_ref()).await?;
+        current = new;
+    }
+
+    manage_firewall(&interface, None, current.as_ref()).await
+}
+
+async fn manage_firewall(
     interface: &str,
     new_ports: Option<&Ports>,
     old_ports: Option<&Ports>,

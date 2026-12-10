@@ -126,7 +126,6 @@
                       Ouro stuff for ${vpnNamespace}
                     '';
                     wantedBy = ["multi-user.target"];
-                    after = [ "${vpnNamespace}.service" ];
                     environment = {
                       # TODO(reo101): toggle with a module option
                       "RUST_LOG" = "debug";
@@ -154,10 +153,7 @@
                       else
                         throw "Either `slskd` or `transmission` need to be enabled!";
                     in {
-                      ExecStart = ''
-                        ${lib.getExe' pkgs.iproute2 "ip"} netns exec ${vpnNamespace} \
-                          ${lib.getExe pkgs.bashNonInteractive} -c "${lib.getExe ouro} --gateway ${gateway} --vpn-interface ${interface} ${ouroArgs}"
-                      '';
+                      ExecStart = "${lib.getExe ouro} --gateway ${gateway} --vpn-interface ${interface} ${ouroArgs}";
                       Restart = "always";
                     };
                     vpnConfinement = {
