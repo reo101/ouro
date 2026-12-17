@@ -50,13 +50,9 @@ pub struct SlskdArgs {
 
 #[derive(Debug, Clone, Args)]
 pub struct TransmissionArgs {
-    /// Transmission RPC username
-    #[arg(long)]
-    pub rpc_user: Option<String>,
-
-    /// Transmission RPC password
-    #[arg(long)]
-    pub rpc_pass: Option<String>,
+    /// Transmission RPC credentials, as `<user>:<password>`
+    #[arg(long, env = "TR_AUTH", hide_env_values = true)]
+    pub auth: Option<String>,
 
     /// Transmission address
     #[arg(long)]
