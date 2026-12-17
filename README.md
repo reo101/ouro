@@ -106,7 +106,6 @@ When ouro receives a new port from the NAT-PMP request:
 ## TODOs
 
 - [ ] add option to allow loading Transmission RPC credentials from a file
-- [ ] add assertion that only one of `slskd` and `transmission` are enabled
 - [ ] add toggle for `RUST_LOG = debug`
 
 ## Contribution

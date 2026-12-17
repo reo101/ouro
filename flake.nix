@@ -105,10 +105,14 @@
                       );
                     };
                   };
-                # TODO(reo101): assert that only one of `slskd` and `transmission` are enabled
-                # slskd.enable -> !transmission.enable
-                # transmission.enable -> !slskd.enable
                 config = {
+                  assertions = lib.mapAttrsToList (vpnNamespace: vpnNamespaceConfig: {
+                    assertion =
+                      vpnNamespaceConfig.ouro.enable
+                      -> vpnNamespaceConfig.ouro.slskd.enable != vpnNamespaceConfig.ouro.transmission.enable;
+                    message = "vpnNamespaces.${vpnNamespace}.ouro: enable exactly one of `slskd` and `transmission`.";
+                  }) config.vpnNamespaces;
+
                   systemd.services = lib.pipe config.vpnNamespaces [
                     # name = { ..., ouro = { STUFF }, ... }
                     (lib.mapAttrs (vpnNamespace: vpnNamespaceConfig: vpnNamespaceConfig.ouro))
@@ -147,10 +151,8 @@
                             ouroArgs =
                               if ouroConfig.slskd.enable then
                                 "slskd"
-                              else if ouroConfig.transmission.enable then
-                                "transmission --rpc-user ${ouroConfig.transmission.RPC_USER} --rpc-pass ${ouroConfig.transmission.RPC_PASS} --address ${ouroConfig.transmission.ADDRESS}"
                               else
-                                throw "Either `slskd` or `transmission` need to be enabled!";
+                                "transmission --rpc-user ${ouroConfig.transmission.RPC_USER} --rpc-pass ${ouroConfig.transmission.RPC_PASS} --address ${ouroConfig.transmission.ADDRESS}";
                           in
                           {
                             ExecStart = ''
