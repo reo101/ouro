@@ -11,18 +11,13 @@
   outputs =
     inputs:
     inputs.flake-parts.lib.mkFlake { inherit inputs; } (
-      { config, ... }:
-      let
-        flakePartsConfig = config;
-      in
+      { config, withSystem, ... }:
       {
         systems = [
           "x86_64-linux"
           "aarch64-linux"
           "aarch64-darwin"
         ];
-
-        debug = true;
 
         flake = {
           nixosModules = {
@@ -144,9 +139,7 @@
                         ];
                         serviceConfig =
                           let
-                            inherit (flakePartsConfig.allSystems.${pkgs.hostPlatform.system}.packages)
-                              ouro
-                              ;
+                            ouro = withSystem pkgs.stdenv.hostPlatform.system ({ config, ... }: config.packages.ouro);
                             inherit (ouroConfig)
                               gateway
                               interface
