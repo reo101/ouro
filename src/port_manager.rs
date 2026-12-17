@@ -1,6 +1,6 @@
 use std::{net::Ipv4Addr, time::Duration};
 
-use eyre::{Context, eyre};
+use eyre::{Context, bail, eyre};
 use natpmp::{NatpmpAsync, Protocol, Response};
 use tokio::{
     net::UdpSocket,
@@ -15,8 +15,14 @@ pub struct Ports {
     pub tcp: u16,
 }
 
-/// The mapped ports, or `None` while the gateway has not granted a mapping.
-pub type Mappings = watch::Receiver<Option<Ports>>;
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct Mapping {
+    pub public_address: Ipv4Addr,
+    pub ports: Ports,
+}
+
+/// The current mapping, or `None` while the gateway has not granted one.
+pub type Mappings = watch::Receiver<Option<Mapping>>;
 
 const RENEWAL_INTERVAL: Duration = Duration::from_secs(45);
 const RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -26,18 +32,23 @@ const REQUESTED_PORT: u16 = 1; // Request port 1, NAT-PMP will assign a port
 const PORT_MAPPING_LIFETIME: Duration = Duration::from_secs(60);
 
 /// Requests the port mapping and renews it before it expires.
-pub async fn maintain(gateway: Ipv4Addr, mappings: &watch::Sender<Option<Ports>>) -> ! {
+pub async fn maintain(gateway: Ipv4Addr, mappings: &watch::Sender<Option<Mapping>>) -> ! {
     let mut renewal = interval(RENEWAL_INTERVAL);
     let mut expiry = Instant::now();
 
     loop {
         tokio::select! {
             _ = renewal.tick() => match request_mapping(gateway).await {
-                Ok(ports) => {
+                Ok(mapping) => {
                     expiry = Instant::now() + PORT_MAPPING_LIFETIME;
 
-                    if mappings.send_if_modified(|current| current.replace(ports) != Some(ports)) {
-                        info!(tcp = ports.tcp, udp = ports.udp, "Port mapping changed");
+                    if mappings.send_if_modified(|current| current.replace(mapping) != Some(mapping)) {
+                        info!(
+                            public_address = %mapping.public_address,
+                            tcp = mapping.ports.tcp,
+                            udp = mapping.ports.udp,
+                            "Port mapping changed"
+                        );
                     }
                 }
                 Err(error) => {
@@ -53,15 +64,23 @@ pub async fn maintain(gateway: Ipv4Addr, mappings: &watch::Sender<Option<Ports>>
     }
 }
 
-async fn request_mapping(gateway: Ipv4Addr) -> eyre::Result<Ports> {
+async fn request_mapping(gateway: Ipv4Addr) -> eyre::Result<Mapping> {
     timeout(RESPONSE_TIMEOUT, async {
         // A new socket for each attempt, so that a late response to an
         // earlier request cannot be read as the response to this one.
-        let client = natpmp::new_tokio_natpmp_with(gateway).await?;
+        let mut client = natpmp::new_tokio_natpmp_with(gateway).await?;
 
-        Ok(Ports {
-            udp: request_port(&client, Protocol::UDP).await?,
-            tcp: request_port(&client, Protocol::TCP).await?,
+        client.send_public_address_request().await?;
+        let Response::Gateway(response) = client.read_response_or_retry().await? else {
+            bail!("Unexpected response to the public address request");
+        };
+
+        Ok(Mapping {
+            public_address: *response.public_address(),
+            ports: Ports {
+                udp: request_port(&client, Protocol::UDP).await?,
+                tcp: request_port(&client, Protocol::TCP).await?,
+            },
         })
     })
     .await
