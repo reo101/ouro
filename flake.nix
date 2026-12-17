@@ -126,10 +126,7 @@
                           Ouro stuff for ${vpnNamespace}
                         '';
                         wantedBy = [ "multi-user.target" ];
-                        after = [
-                          "slskd.service"
-                          "${vpnNamespace}.service"
-                        ];
+                        after = [ "slskd.service" ];
                         environment = {
                           # TODO(reo101): toggle with a module option
                           "RUST_LOG" = "debug";
@@ -155,10 +152,7 @@
                                 "transmission --rpc-user ${ouroConfig.transmission.RPC_USER} --rpc-pass ${ouroConfig.transmission.RPC_PASS} --address ${ouroConfig.transmission.ADDRESS}";
                           in
                           {
-                            ExecStart = ''
-                              ${lib.getExe' pkgs.iproute2 "ip"} netns exec ${vpnNamespace} \
-                                ${lib.getExe pkgs.bashNonInteractive} -c "${lib.getExe ouro} --gateway ${gateway} --vpn-interface ${interface} ${ouroArgs}"
-                            '';
+                            ExecStart = "${lib.getExe ouro} --gateway ${gateway} --vpn-interface ${interface} ${ouroArgs}";
                             Restart = "always";
                           };
                         vpnConfinement = {
