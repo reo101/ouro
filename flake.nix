@@ -63,6 +63,17 @@
                                         Usually should be `${name}0`, but do double-check it.
                                       '';
                                     };
+                                    environmentFile = lib.mkOption {
+                                      type = types.nullOr types.externalPath;
+                                      default = null;
+                                      example = "/run/secrets/ouro";
+                                      description = ''
+                                        File that sets environment variables for ouro. systemd reads it,
+                                        so the values do not go to the Nix store.
+                                        For Transmission, set `TR_AUTH=<user>:<password>`, the RPC credentials.
+                                        If the service does not require credentials, leave it unset.
+                                      '';
+                                    };
                                     slskd = lib.mkOption {
                                       default = { };
                                       type = types.submodule {
@@ -76,16 +87,7 @@
                                       type = types.submodule {
                                         options = {
                                           enable = lib.mkEnableOption "Transmission support";
-                                          # TODO: needs modificaitons in `ouro` itself
-                                          #       to allow loading from files
-                                          # rpc_file = ...
-                                          RPC_USER = lib.mkOption {
-                                            type = types.str;
-                                          };
-                                          RPC_PASS = lib.mkOption {
-                                            type = types.str;
-                                          };
-                                          ADDRESS = lib.mkOption {
+                                          address = lib.mkOption {
                                             type = types.str;
                                             default = "127.0.0.1:9091";
                                             description = ''
@@ -169,10 +171,11 @@
                                 if ouroConfig.slskd.enable then
                                   "slskd --listen ${slskdApiAddress}"
                                 else
-                                  "transmission --rpc-user ${ouroConfig.transmission.RPC_USER} --rpc-pass ${ouroConfig.transmission.RPC_PASS} --address ${ouroConfig.transmission.ADDRESS}";
+                                  "transmission --address ${ouroConfig.transmission.address}";
                             in
                             {
                               ExecStart = "${lib.getExe ouro} --gateway ${gateway} --vpn-interface ${interface} ${ouroArgs}";
+                              EnvironmentFile = lib.mkIf (ouroConfig.environmentFile != null) ouroConfig.environmentFile;
                               Restart = "always";
                             };
                           vpnConfinement = {

@@ -57,16 +57,12 @@ vpnNamespaces = {
       gateway = "10.2.0.1";     # default = "10.2.0.1"
       interface = "prtr0";      # default = (vpnNamespace name above) + "0"
 
+      # Only if Transmission requires authentication. A file outside the
+      # Nix store, that contains `TR_AUTH=<user>:<password>`.
+      environmentFile = config.age.secrets."ouro_transmission".path;
+
       # Configure Transmission support
-      transmission = {
-        enable = true;          # default = false
-
-        # TODO
-        # rpc_file = config.age.secrets."ouro_transmission_creds";
-
-        RPC_USER="USER";        # required
-        RPC_PASS="PASS";        # required
-      };
+      transmission.enable = true; # default = false
     };
   };
 };
@@ -113,7 +109,6 @@ The NixOS module sets `services.slskd.settings.integrations.vpn` to point slskd 
 
 ## TODOs
 
-- [ ] add option to allow loading Transmission RPC credentials from a file
 - [ ] add toggle for `RUST_LOG = debug`
 
 ## Contribution

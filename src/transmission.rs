@@ -25,9 +25,8 @@ pub async fn maintain(args: TransmissionArgs, mut mappings: Mappings) -> eyre::R
             if let Some(address) = &args.address {
                 command.arg(address);
             }
-            // TODO: leaked in `ps`, pass through STDIN
-            if let (Some(user), Some(pass)) = (&args.rpc_user, &args.rpc_pass) {
-                command.args(["--auth", &format!("{user}:{pass}")]);
+            if let Some(auth) = &args.auth {
+                command.arg("--authenv").env("TR_AUTH", auth);
             }
             command.args(["--port", &port.to_string()]);
 
