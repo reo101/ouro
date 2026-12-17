@@ -11,7 +11,7 @@ pub async fn maintain(interface: String, mut mappings: Mappings) -> eyre::Result
     let mut current = None;
 
     while mappings.changed().await.is_ok() {
-        let new = *mappings.borrow_and_update();
+        let new = mappings.borrow_and_update().map(|mapping| mapping.ports);
         manage_firewall(&interface, new.as_ref(), current.as_ref()).await?;
         current = new;
     }

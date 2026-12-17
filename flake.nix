@@ -105,64 +105,84 @@
                       );
                     };
                   };
-                config = {
-                  assertions = lib.mapAttrsToList (vpnNamespace: vpnNamespaceConfig: {
-                    assertion =
-                      vpnNamespaceConfig.ouro.enable
-                      -> vpnNamespaceConfig.ouro.slskd.enable != vpnNamespaceConfig.ouro.transmission.enable;
-                    message = "vpnNamespaces.${vpnNamespace}.ouro: enable exactly one of `slskd` and `transmission`.";
-                  }) config.vpnNamespaces;
-
-                  systemd.services = lib.pipe config.vpnNamespaces [
-                    # name = { ..., ouro = { STUFF }, ... }
-                    (lib.mapAttrs (vpnNamespace: vpnNamespaceConfig: vpnNamespaceConfig.ouro))
-                    # name = { STUFF }
-                    (lib.filterAttrs (vpnNamespace: ouroConfig: ouroConfig.enable))
-                    # name = { enable = true, STUFF }
-                    (lib.mapAttrs' (
-                      vpnNamespace: ouroConfig:
-                      lib.nameValuePair "ouro-${vpnNamespace}" {
-                        description = ''
-                          Ouro stuff for ${vpnNamespace}
-                        '';
-                        wantedBy = [ "multi-user.target" ];
-                        after = [ "slskd.service" ];
-                        environment = {
-                          # TODO(reo101): toggle with a module option
-                          "RUST_LOG" = "debug";
-                        };
-                        path = [
-                          pkgs.iptables
-                        ]
-                        ++ lib.optionals ouroConfig.transmission.enable [
-                          # NOTE: used for `transmission-remote`
-                          config.services.transmission.package
-                        ];
-                        serviceConfig =
-                          let
-                            ouro = withSystem pkgs.stdenv.hostPlatform.system ({ config, ... }: config.packages.ouro);
-                            inherit (ouroConfig)
-                              gateway
-                              interface
-                              ;
-                            ouroArgs =
-                              if ouroConfig.slskd.enable then
-                                "slskd"
-                              else
-                                "transmission --rpc-user ${ouroConfig.transmission.RPC_USER} --rpc-pass ${ouroConfig.transmission.RPC_PASS} --address ${ouroConfig.transmission.ADDRESS}";
-                          in
-                          {
-                            ExecStart = "${lib.getExe ouro} --gateway ${gateway} --vpn-interface ${interface} ${ouroArgs}";
-                            Restart = "always";
-                          };
-                        vpnConfinement = {
-                          enable = true;
-                          inherit vpnNamespace;
-                        };
+                config =
+                  let
+                    slskdApiAddress = "127.0.0.1:8000";
+                    slskdEnabled = lib.any (
+                      vpnNamespaceConfig: vpnNamespaceConfig.ouro.enable && vpnNamespaceConfig.ouro.slskd.enable
+                    ) (lib.attrValues config.vpnNamespaces);
+                  in
+                  {
+                    assertions = [
+                      {
+                        assertion = slskdEnabled -> lib.versionAtLeast config.services.slskd.package.version "0.24.4";
+                        message = "ouro needs slskd 0.24.4 or later, which polls the gluetun control server API for the forwarded port.";
                       }
-                    ))
-                  ];
-                };
+                    ]
+                    ++ lib.mapAttrsToList (vpnNamespace: vpnNamespaceConfig: {
+                      assertion =
+                        vpnNamespaceConfig.ouro.enable
+                        -> vpnNamespaceConfig.ouro.slskd.enable != vpnNamespaceConfig.ouro.transmission.enable;
+                      message = "vpnNamespaces.${vpnNamespace}.ouro: enable exactly one of `slskd` and `transmission`.";
+                    }) config.vpnNamespaces;
+
+                    services.slskd.settings = lib.mkIf slskdEnabled {
+                      integrations.vpn = {
+                        enabled = true;
+                        port_forwarding = true;
+                        gluetun.url = "http://${slskdApiAddress}";
+                      };
+                    };
+
+                    systemd.services = lib.pipe config.vpnNamespaces [
+                      # name = { ..., ouro = { STUFF }, ... }
+                      (lib.mapAttrs (vpnNamespace: vpnNamespaceConfig: vpnNamespaceConfig.ouro))
+                      # name = { STUFF }
+                      (lib.filterAttrs (vpnNamespace: ouroConfig: ouroConfig.enable))
+                      # name = { enable = true, STUFF }
+                      (lib.mapAttrs' (
+                        vpnNamespace: ouroConfig:
+                        lib.nameValuePair "ouro-${vpnNamespace}" {
+                          description = ''
+                            Ouro stuff for ${vpnNamespace}
+                          '';
+                          wantedBy = [ "multi-user.target" ];
+                          environment = {
+                            # TODO(reo101): toggle with a module option
+                            "RUST_LOG" = "debug";
+                          };
+                          path = [
+                            pkgs.iptables
+                          ]
+                          ++ lib.optionals ouroConfig.transmission.enable [
+                            # NOTE: used for `transmission-remote`
+                            config.services.transmission.package
+                          ];
+                          serviceConfig =
+                            let
+                              ouro = withSystem pkgs.stdenv.hostPlatform.system ({ config, ... }: config.packages.ouro);
+                              inherit (ouroConfig)
+                                gateway
+                                interface
+                                ;
+                              ouroArgs =
+                                if ouroConfig.slskd.enable then
+                                  "slskd --listen ${slskdApiAddress}"
+                                else
+                                  "transmission --rpc-user ${ouroConfig.transmission.RPC_USER} --rpc-pass ${ouroConfig.transmission.RPC_PASS} --address ${ouroConfig.transmission.ADDRESS}";
+                            in
+                            {
+                              ExecStart = "${lib.getExe ouro} --gateway ${gateway} --vpn-interface ${interface} ${ouroArgs}";
+                              Restart = "always";
+                            };
+                          vpnConfinement = {
+                            enable = true;
+                            inherit vpnNamespace;
+                          };
+                        }
+                      ))
+                    ];
+                  };
               };
             default = config.flake.nixosModules.ouro;
           };

@@ -12,7 +12,10 @@ pub async fn maintain(args: TransmissionArgs, mut mappings: Mappings) -> eyre::R
     let mut current = None;
 
     while mappings.changed().await.is_ok() {
-        let Some(port) = mappings.borrow_and_update().map(|ports| ports.tcp) else {
+        let Some(port) = mappings
+            .borrow_and_update()
+            .map(|mapping| mapping.ports.tcp)
+        else {
             continue;
         };
         if current == Some(port) {

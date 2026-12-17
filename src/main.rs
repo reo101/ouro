@@ -1,15 +1,16 @@
 use clap::{Args, Parser, Subcommand};
 use eyre::WrapErr;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use tokio::{
+    net::TcpListener,
     signal::unix::{SignalKind, signal},
     sync::watch,
 };
 use tracing::info;
 
 pub mod firewall;
+pub mod gluetun;
 pub mod port_manager;
-pub mod slskd;
 pub mod transmission;
 
 #[derive(Parser, Debug)]
@@ -36,8 +37,15 @@ pub struct GlobalArgs {
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum ServiceType {
-    Slskd,
+    Slskd(SlskdArgs),
     Transmission(TransmissionArgs),
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct SlskdArgs {
+    /// Address of the gluetun control server API that slskd polls
+    #[arg(long, default_value = "127.0.0.1:8000")]
+    pub listen: SocketAddr,
 }
 
 #[derive(Debug, Clone, Args)]
@@ -69,7 +77,9 @@ async fn main() -> eyre::Result<()> {
     let mut firewall = tokio::spawn(firewall::maintain(vpn_interface, receiver.clone()));
     let service = async move {
         match args.service {
-            ServiceType::Slskd => slskd::maintain(receiver).await,
+            ServiceType::Slskd(SlskdArgs { listen }) => {
+                gluetun::serve(TcpListener::bind(listen).await?, receiver).await
+            }
             ServiceType::Transmission(args) => transmission::maintain(args, receiver).await,
         }
     };
