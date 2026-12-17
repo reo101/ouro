@@ -75,7 +75,7 @@
                                       default = { };
                                       type = types.submodule {
                                         options = {
-                                          enable = lib.mkEnableOption "Soulseek support";
+                                          enable = lib.mkEnableOption "Transmission support";
                                           # TODO: needs modificaitons in `ouro` itself
                                           #       to allow loading from files
                                           # rpc_file = ...
